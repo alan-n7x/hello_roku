@@ -19,6 +19,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -531,6 +532,149 @@ def stream_logs(ip: str, seconds: float | None = None) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# bump de versao + release
+# --------------------------------------------------------------------------- #
+SEMVER_PARTS = ("major", "minor", "build")
+
+
+def _manifest_int(manifest: dict[str, str], key: str) -> int:
+    raw = (manifest.get(key) or "0").strip()
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise RokuError(f"manifest: '{key}={raw}' nao e um numero inteiro") from exc
+
+
+def next_versions(manifest: dict[str, str], part: str) -> dict[str, str]:
+    major = _manifest_int(manifest, "major_version")
+    minor = _manifest_int(manifest, "minor_version")
+    build = _manifest_int(manifest, "build_version")
+
+    if part == "build":
+        build += 1
+    elif part == "minor":
+        minor, build = minor + 1, 0
+    elif part == "major":
+        major, minor, build = major + 1, 0, 0
+    else:
+        raise RokuError(f"parte invalida: {part} (use build, minor ou major)")
+
+    return {"major_version": str(major), "minor_version": str(minor), "build_version": str(build)}
+
+
+def apply_versions(text: str, versions: dict[str, str]) -> str:
+    """Troca so as linhas de versao, preservando comentarios e formato."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        ending = line[len(body):]
+        match = re.match(r"^(\s*)([A-Za-z0-9_]+)\s*=\s*(.*)$", body)
+        if match and match.group(2) in versions:
+            key = match.group(2)
+            seen.add(key)
+            out.append(f"{match.group(1)}{key}={versions[key]}{ending}")
+        else:
+            out.append(line)
+
+    missing = [key for key in ("major_version", "minor_version", "build_version") if key not in seen]
+    if missing:
+        if out and not out[-1].endswith(("\n", "\r")):
+            out[-1] += "\n"
+        for key in missing:
+            out.append(f"{key}={versions[key]}\n")
+    return "".join(out)
+
+
+def git(*args: str, check: bool = True) -> str:
+    result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    if check and result.returncode != 0:
+        raise RokuError(f"git {' '.join(args)} falhou: {(result.stderr or result.stdout).strip()}")
+    return result.stdout.strip()
+
+
+def git_ok(*args: str) -> bool:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True).returncode == 0
+
+
+def github_repo_slug() -> str | None:
+    url = git("remote", "get-url", "origin", check=False)
+    match = re.match(
+        r"(?:https?://(?:[^@/]+@)?github\.com/|git@github\.com:)([^/]+)/([^/]+?)(?:\.git)?/?$", url
+    )
+    return f"{match.group(1)}/{match.group(2)}" if match else None
+
+
+def cmd_bump(args: argparse.Namespace) -> int:
+    if not git_ok("rev-parse", "--git-dir"):
+        raise RokuError("bump precisa rodar dentro de um repositorio git")
+
+    dirty = git("status", "--porcelain", "--untracked-files=no")
+    if dirty:
+        raise RokuError(
+            "ha alteracoes nao commitadas; commite (ou 'git stash') antes de lancar versao:\n"
+            + "\n".join(f"  {line}" for line in dirty.splitlines())
+        )
+
+    manifest = read_manifest()
+    versions = next_versions(manifest, args.part)
+    new_version = ".".join(versions[key] for key in ("major_version", "minor_version", "build_version"))
+    old_version = app_version(manifest)
+    tag = f"v{new_version}"
+    branch = git("rev-parse", "--abbrev-ref", "HEAD")
+
+    if branch != "main":
+        print(f"  ! branch atual e '{branch}', nao 'main'")
+    if git_ok("rev-parse", "-q", "--verify", f"refs/tags/{tag}"):
+        raise RokuError(f"a tag {tag} ja existe localmente")
+    if git_ok("ls-remote", "--exit-code", "--tags", "origin", tag):
+        raise RokuError(f"a tag {tag} ja existe no remoto")
+
+    print(f"versao : {old_version} -> {new_version}  ({args.part})")
+    print(f"tag    : {tag}")
+    if args.dry_run:
+        print("  (dry-run: nada foi alterado)")
+        return 0
+
+    original = MANIFEST.read_text(encoding="utf-8")
+    MANIFEST.write_text(apply_versions(original, versions), encoding="utf-8")
+    try:
+        package, _ = build(verbose=False)
+        errors, _ = verify_package(package)
+        if errors:
+            raise RokuError("pacote invalido: " + "; ".join(errors))
+    except Exception:
+        MANIFEST.write_text(original, encoding="utf-8")
+        print("  versao revertida no manifest (nada foi commitado)", file=sys.stderr)
+        raise
+
+    git("add", "manifest")
+    git("commit", "-m", f"release {new_version}")
+    git("tag", "-a", tag, "-m", f"release {new_version}")
+    print(f"  ok commit + tag {tag}")
+
+    if args.no_push:
+        print("  para publicar:")
+        print(f"    git push origin {branch}")
+        print(f"    git push origin {tag}")
+        return 0
+
+    try:
+        git("push", "origin", branch)
+        git("push", "origin", tag)
+    except RokuError:
+        print(f"  ! push falhou; o commit e a tag {tag} ficaram locais", file=sys.stderr)
+        raise
+
+    print(f"  ok push {branch} + {tag}")
+    repo = github_repo_slug()
+    if repo:
+        print(f"     release: https://github.com/{repo}/releases/tag/{tag}")
+    print("     acompanhe a CI com: gh run watch")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -637,6 +781,7 @@ def main(argv: list[str] | None = None) -> int:
             "exemplos:\n"
             "  python3 tools/roku.py package\n"
             "  python3 tools/roku.py deploy --ip 192.168.2.103 --logs 15\n"
+            "  python3 tools/roku.py bump build --dry-run\n"
             "  ROKU_IP=192.168.2.103 ROKU_DEV_PASSWORD=... python3 tools/roku.py deploy\n"
         ),
     )
@@ -659,6 +804,13 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("verify", help="inspeciona o zip gerado (estrutura, refs, sha256)")
     p.add_argument("--file", help="zip especifico (padrao: o mais recente de dist/)")
     p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("bump", help="sobe a versao, builda, commita, taga e pusha")
+    p.add_argument("part", choices=SEMVER_PARTS,
+                   help="build (1.0.0->1.0.1), minor (->1.1.0) ou major (->2.0.0)")
+    p.add_argument("--dry-run", action="store_true", help="mostra o plano sem alterar nada")
+    p.add_argument("--no-push", action="store_true", help="commita e taga, sem enviar ao remoto")
+    p.set_defaults(func=cmd_bump)
 
     p = sub.add_parser("devices", help="descobre Rokus na rede via SSDP")
     p.set_defaults(func=cmd_devices)

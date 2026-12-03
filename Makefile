@@ -4,7 +4,7 @@ IP ?= $(ROKU_IP)
 ARGS ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help validate package verify check devices deploy launch logs clean
+.PHONY: help validate package verify check bump devices deploy launch logs clean
 
 help: ## lista os comandos
 	@$(ROKU) --help
@@ -19,6 +19,10 @@ verify: ## testa o zip (estrutura, refs pkg:/, sha256)
 	@$(ROKU) verify $(ARGS)
 
 check: validate package verify ## pipeline completo local
+
+bump: ## sobe versao + commit + tag + push (make bump PART=build|minor|major)
+	@test -n "$(PART)" || { echo "uso: make bump PART=build|minor|major   (ARGS=\"--dry-run\" para simular)"; exit 1; }
+	@$(ROKU) bump $(PART) $(ARGS)
 
 devices: ## descobre Rokus na rede
 	@$(ROKU) devices

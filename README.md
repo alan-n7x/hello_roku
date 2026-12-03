@@ -32,6 +32,8 @@ make validate                         # checa manifest, entrypoint e referência
 make package                          # gera dist/hello-world-roku-1.0.0.zip + build.json
 make verify                           # testa o zip: estrutura, refs pkg:/ e sha256
 make check                            # pipeline completo: validate + package + verify
+make bump PART=build                  # 1.0.0 -> 1.0.1: versao + commit + tag + push
+make bump PART=minor ARGS="--dry-run" # mostra o plano sem alterar nada
 make deploy IP=192.168.2.103          # build + install + launch
 make deploy IP=192.168.2.103 ARGS="--logs 20"
 make logs IP=192.168.2.103            # console de debug (telnet 8085)
@@ -45,6 +47,41 @@ python3 tools/roku.py package
 python3 tools/roku.py deploy --ip 192.168.2.103 --logs 20
 ROKU_IP=192.168.2.103 ROKU_DEV_PASSWORD='...' python3 tools/roku.py deploy
 ```
+
+## Ciclo completo de release
+
+```bash
+make check                            # 1. valida e empacota (nao mexe na TV)
+make deploy IP=192.168.2.103          # 2. testa na TV de verdade
+make bump PART=build                  # 3. publica: 1.0.0 -> 1.0.1
+```
+
+O `bump` faz, em ordem, e aborta se qualquer passo falhar:
+
+1. exige **working tree limpo** (nada de commitar alteração pela metade);
+2. sobe o número no `manifest` (`build`, `minor` ou `major`, zerando os menores);
+3. **builda e testa** o pacote com a versão nova — se falhar, **reverte o manifest**
+   e não commita nada;
+4. `git commit` + `git tag -a v<versao>`;
+5. `git push` do branch e da tag → a CI builda e cria a Release.
+
+Guardas: tag já existente (local ou remota) aborta; `--dry-run` mostra o plano;
+`--no-push` commita e taga sem enviar.
+
+```
+$ make bump PART=minor
+versao : 1.0.0 -> 1.1.0  (minor)
+tag    : v1.1.0
+
+  ok dist/hello-world-roku-1.1.0.zip  (1.1 KiB) sha256 a438603c94691458...
+  ok commit + tag v1.1.0
+  ok push main + v1.1.0
+     release: https://github.com/alan-n7x/hello_roku/releases/tag/v1.1.0
+     acompanhe a CI com: gh run watch
+```
+
+Regra prática: `build` para correção, `minor` para funcionalidade nova, `major`
+quando quebra compatibilidade.
 
 ## Fazendo na mão (sem automação)
 
@@ -170,4 +207,4 @@ anexado a uma **GitHub Release** — não commitado.
 - [x] Workflow de CI que roda `make check` e publica zip/build.json como artifact
       e GitHub Release.
 - [ ] Testes: `bsc`/`rooibos` para lógica em BrightScript.
-- [ ] Versão automática (`make bump minor`) a partir do `manifest`.
+- [x] Versão automática (`make bump PART=minor`) a partir do `manifest`.
