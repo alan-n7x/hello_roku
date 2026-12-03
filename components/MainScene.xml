@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="MainScene" extends="Scene">
+    <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
+
+    <children>
+        <!-- Fundo colorido para contraste -->
+        <Rectangle width="1920" height="1080" color="0x101010FF" />
+
+        <!-- Texto do Hello World visível -->
+        <Label
+            text="Hello World da Roku!"
+            width="1920"
+            height="1080"
+            horizAlign="center"
+            vertAlign="center"
+            color="0xFFFFFFFF"
+            font="font:LargeBoldSystemFont" />
+    </children>
+</component>
