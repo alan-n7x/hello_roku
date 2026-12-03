@@ -1,0 +1,173 @@
+# Hello World Roku
+
+Canal Roku em **BrightScript + SceneGraph** que mostra um "Hello World" na tela,
+com empacotamento e deploy automatizados via um CLI em Python (só biblioteca
+padrão, sem dependências).
+
+```
+manifest
+source/main.brs              # sub Main() -> cria roSGScreen e o MainScene
+components/MainScene.xml     # Scene com Label centralizado
+components/MainScene.brs     # init() + setFocus
+img/                         # imagens de referência (não usadas no canal)
+tools/roku.py                # validate / package / devices / deploy / launch / logs
+Makefile
+dist/                        # artefatos gerados (fora do git)
+```
+
+## Requisitos
+
+- TV acessível na rede local, com **modo desenvolvedor** ativado em
+  *Configurações → Sistema → Avançado → Configurações de desenvolvedor*
+  (*Enable installer*).
+- `ROKU_IP` (ou `--ip`) e, para instalar, a **senha do modo desenvolvedor**
+  (`ROKU_DEV_PASSWORD` ou `--password`). Ela não é a senha da conta Roku.
+- Python 3.11+.
+
+## Comandos
+
+```bash
+make devices                          # descobre a TV (SSDP, com fallback de varredura ECP)
+make validate                         # checa manifest, entrypoint e referências pkg:/
+make package                          # gera dist/hello-world-roku-1.0.0.zip + build.json
+make verify                           # testa o zip: estrutura, refs pkg:/ e sha256
+make check                            # pipeline completo: validate + package + verify
+make deploy IP=192.168.2.103          # build + install + launch
+make deploy IP=192.168.2.103 ARGS="--logs 20"
+make logs IP=192.168.2.103            # console de debug (telnet 8085)
+make clean
+```
+
+Equivalente direto:
+
+```bash
+python3 tools/roku.py package
+python3 tools/roku.py deploy --ip 192.168.2.103 --logs 20
+ROKU_IP=192.168.2.103 ROKU_DEV_PASSWORD='...' python3 tools/roku.py deploy
+```
+
+## Fazendo na mão (sem automação)
+
+O CLI só automatiza o que dá para fazer à mão. O fluxo real é este:
+
+**1. Zipar** — `manifest` na raiz do zip, nunca dentro de uma pasta:
+
+```bash
+cd /home/alan-santos/Projetos/hello_roku
+zip -r dist/hello.zip manifest source components
+unzip -l dist/hello.zip     # 'manifest' tem que aparecer sem pasta na frente
+```
+
+**2. Instalar** — abra `http://192.168.2.103/` no navegador, arraste o zip e
+clique em **Install**. Ele pede a senha do modo desenvolvedor (usuário
+`rokudev`, autenticação Digest).
+
+**3. Abrir** — no portal, botão **Launch**, ou:
+
+```bash
+curl -d '' http://192.168.2.103:8060/launch/dev
+```
+
+**4. Ver os `print()`** — console de debug na 8085:
+
+```bash
+telnet 192.168.2.103 8085
+```
+
+No VS Code: `Ctrl+`` ` `` para o terminal integrado e rode os mesmos comandos.
+Extensões úteis: *BrightScript Language* (F5 com breakpoint) e *Roku Developer*
+(instalar/launch pelo painel). O `zip` manual não é reproduzível (timestamps) e
+não valida nada antes de ir para a TV — é exatamente o que `make check` resolve.
+
+## CI (GitHub Actions)
+
+`.github/workflows/build.yml` roda em todo push/PR e é o mesmo pipeline local:
+
+1. `validate` → `package` → `verify`;
+2. confere que o build é **reproduzível** (empacota duas vezes e compara sha256);
+3. publica o zip + `build.json` como **artifact** `canal-<sha>` (30 dias).
+
+Em tag `v*` o job `release` cria uma **GitHub Release** com o zip anexado:
+
+```bash
+git tag v1.0.1 && git push origin v1.0.1
+```
+
+Ver daqui: `gh run list` e `gh run watch`. O artifact é o insumo do sideload
+manual — baixe, arraste no portal da TV e pronto.
+
+## O que o build faz
+
+1. **Lê o `manifest`** e deriva nome e versão do artefato (`title` +
+   `major/minor/build_version`) — a versão nunca é digitada à mão.
+2. **Seleciona arquivos por whitelist**: `manifest`, `source/`, `components/` e
+   tudo que for citado como `pkg:/...` no código. Pasta não referenciada (como
+   `img/` hoje) fica fora do pacote e o CLI avisa por quê.
+3. **Valida antes de empacotar** e aborta se algo quebraria na TV:
+   - `manifest` com `title`/versões;
+   - `source/main.brs` com `sub Main()`;
+   - todo `pkg:/caminho` referenciado existe de fato no pacote.
+4. **Gera um zip determinístico** (ordem e timestamps fixos): o mesmo código
+   produz sempre o mesmo SHA-256, o que dá diff/checagem confiável em CI.
+5. Escreve **`dist/build.json`** com título, versão, sha256, tamanho e lista de
+   arquivos — metadados *ao lado* do zip, não dentro dele.
+
+Exemplo de saída:
+
+```
+canal   : Hello World Roku  (v1.0.0)
+arquivos: 4
+  + components/MainScene.brs
+  + components/MainScene.xml
+  + manifest
+  + source/main.brs
+  ! manifest: 'ui_resolutions' e obsoleto desde o Roku OS 8 (o framework ja escala)
+  - img/ (nao referenciado, fora do pacote)
+
+  ok dist/hello-world-roku-1.0.0.zip  (1.1 KiB)
+     sha256 2ae1cbd02f712971...
+```
+
+## README dentro do pacote?
+
+**Não.** Tecnicamente a Roku ignora arquivos extras: um `.md` na raiz do zip não
+impede o install. Mas ele só engorda o pacote, vai junto para a TV e, se um dia
+o canal for publicado, vai para a loja — markdown não serve para nada em runtime
+(`pkg:/` só expõe os arquivos ao próprio app).
+
+O padrão profissional é:
+
+- `README.md` **na raiz do repositório** (para humanos, versionado);
+- metadados de build em **`dist/build.json`**, ao lado do zip;
+- o zip contém **apenas o que o canal executa**.
+
+Se precisar mesmo levar um arquivo de texto para dentro do canal, inclua o
+diretório explicitamente (`make package ARGS="--include docs"`) e ele vira
+`pkg:/docs/...`, acessível via `ReadAsciiFile()` no BrightScript.
+
+## Git e `dist/`
+
+`dist/` é **artefato**, não código: está no `.gitignore`. O que se versiona é a
+fonte; o zip sai do build (local ou CI) e, quando precisa ser distribuído, vai
+anexado a uma **GitHub Release** — não commitado.
+
+- Canal de **dev**: zip sem assinatura é aceito (é o que este projeto usa).
+- Publicação na **loja**: exige pacote **assinado** por canal; a assinatura é
+  gerada fora do repo, com a chave privada guardada em segredo de CI.
+
+## Notas
+
+- `ui_resolutions=fhd` é obsoleto desde o Roku OS 8 — o framework já escala para
+  1080p. O build apenas avisa; remover a linha é seguro.
+- Console de debug usa a porta **8085** (telnet); ECP usa **8060**.
+- Canal de desenvolvimento aparece no app como **"Hello World Roku"**, id `dev`.
+- Alternativas do ecossistema: extensão *BrightScript Language* (VS Code, build +
+  debug com breakpoint), `brighterscript` e `roku-deploy`. Este CLI é
+  intencionalmente sem dependências e serve de base para CI.
+
+## Próximos passos
+
+- [x] Workflow de CI que roda `make check` e publica zip/build.json como artifact
+      e GitHub Release.
+- [ ] Testes: `bsc`/`rooibos` para lógica em BrightScript.
+- [ ] Versão automática (`make bump minor`) a partir do `manifest`.

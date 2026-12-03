@@ -1,0 +1,18 @@
+# Artefatos de build: gerados por `make package`, nunca versionados.
+dist/
+*.zip
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editores / SO
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Node (caso migre para brighterscript/roku-deploy)
+node_modules/
