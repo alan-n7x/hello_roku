@@ -8,7 +8,7 @@
 
         <!-- Texto do Hello World visível -->
         <Label
-            text="Hello World da Roku!"
+            text="Hello World 1.0.1!"
             width="1920"
             height="1080"
             horizAlign="center"
