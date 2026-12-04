@@ -20,8 +20,11 @@ dist/                        # artefatos gerados (fora do git)
 - TV acessível na rede local, com **modo desenvolvedor** ativado em
   *Configurações → Sistema → Avançado → Configurações de desenvolvedor*
   (*Enable installer*).
-- `ROKU_IP` (ou `--ip`) e, para instalar, a **senha do modo desenvolvedor**
-  (`ROKU_DEV_PASSWORD` ou `--password`). Ela não é a senha da conta Roku.
+- `ROKU_IP` (ou `--ip`) e, para instalar, as credenciais do modo desenvolvedor:
+  usuário **`rokudev`** (fixo, definido pelo Roku — não dá para trocar) + a
+  **senha** que você definiu na TV (`ROKU_DEV_PASSWORD` ou `--password`). Não é
+  a senha da conta Roku. O CLI já envia o usuário `rokudev` sozinho; você só
+  informa a senha.
 - Python 3.11+.
 
 ## Comandos
