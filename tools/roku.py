@@ -46,6 +46,8 @@ TEXT_SUFFIXES = {".brs", ".xml", ".json", ".txt"}
 
 PKG_REF = re.compile(r"""pkg:/([^"'\s<>]+)""")
 ZIP_DATE = (1980, 1, 1, 0, 0, 0)  # timestamps fixos => zip reproduzivel
+# formatos ja comprimidos entram "stored", como o zip oficial da Roku faz com PNG
+PRECOMPRESSED = {".png", ".jpg", ".jpeg", ".gif"}
 ECP_PORT = 8060
 DEBUG_PORT = 8085
 DEV_APP_ID = "dev"
@@ -104,7 +106,7 @@ def _referenced_paths(files: list[Path]) -> set[str]:
     """Todo caminho citado como pkg:/... no codigo fonte."""
     refs: set[str] = set()
     for path in files:
-        if path.suffix.lower() not in TEXT_SUFFIXES:
+        if path.suffix.lower() not in TEXT_SUFFIXES and path.name != "manifest":
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="ignore")
@@ -230,7 +232,9 @@ def build(extra: tuple[str, ...] = (), verbose: bool = True, summary: bool = Tru
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
         for path in files:
             info = zipfile.ZipInfo(path.relative_to(ROOT).as_posix(), ZIP_DATE)
-            info.compress_type = zipfile.ZIP_DEFLATED
+            info.compress_type = (
+                zipfile.ZIP_STORED if path.suffix.lower() in PRECOMPRESSED else zipfile.ZIP_DEFLATED
+            )
             info.external_attr = 0o644 << 16
             archive.writestr(info, path.read_bytes())
 
@@ -293,7 +297,9 @@ def verify_package(package: Path) -> tuple[list[str], list[str]]:
         # toda referencia pkg:/ tem que existir DENTRO do zip
         refs: set[str] = set()
         for name in names:
-            if Path(name).suffix.lower() in TEXT_SUFFIXES and not name.endswith("/"):
+            if name.endswith("/"):
+                continue
+            if Path(name).suffix.lower() in TEXT_SUFFIXES or Path(name).name == "manifest":
                 refs.update(PKG_REF.findall(archive.read(name).decode("utf-8", "replace")))
         for ref in sorted(refs):
             ref = ref.rstrip("/")

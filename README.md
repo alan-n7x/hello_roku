@@ -11,8 +11,10 @@ padrão, sem dependências).
 ├── components/
 │   ├── MainScene.xml               # Scene com Label centralizado
 │   └── MainScene.brs               # init() + setFocus
+├── images/                         # ícones da grade (channel-poster_*) + splash-screen_*
 ├── img/                            # imagens de referência (não usadas no canal)
 ├── tools/roku.py                   # CLI: validate, package, verify, bump, deploy, watch, ...
+├── tools/make_assets.py            # regenera images/ (placeholders nos tamanhos da Roku)
 ├── .github/workflows/build.yml     # CI: valida, empacota, testa e publica a release
 ├── Makefile                        # atalhos (`make help` lista tudo)
 ├── README.md
@@ -29,7 +31,9 @@ padrão, sem dependências).
   **senha** que você definiu na TV (`ROKU_DEV_PASSWORD` ou `--password`). Não é
   a senha da conta Roku. O CLI já envia o usuário `rokudev` sozinho; você só
   informa a senha.
-- Python 3.11+.
+- Python 3.11+ (o CLI usa só a biblioteca padrão).
+- Opcional: `Pillow`, apenas para regenerar `images/` com
+  `python3 tools/make_assets.py`.
 
 ## Comandos
 
@@ -220,8 +224,9 @@ e não é assinado — assinatura só é exigida para publicar na loja.
 1. **Lê o `manifest`** e deriva nome e versão do artefato (`title` +
    `major/minor/build_version`) — a versão nunca é digitada à mão.
 2. **Seleciona arquivos por whitelist**: `manifest`, `source/`, `components/` e
-   tudo que for citado como `pkg:/...` no código. Pasta não referenciada (como
-   `img/` hoje) fica fora do pacote e o CLI avisa por quê.
+   tudo que for citado como `pkg:/...` — inclusive no `manifest` (ícones e
+   splash em `images/`). Pasta não referenciada (como `img/` hoje) fica fora do
+   pacote e o CLI avisa por quê.
 3. **Valida antes de empacotar** e aborta se algo quebraria na TV:
    - `manifest` com `title`/versões;
    - `source/main.brs` com `sub Main()`;
@@ -234,18 +239,58 @@ e não é assinado — assinatura só é exigida para publicar na loja.
 Exemplo de saída:
 
 ```
-canal   : Hello World Roku  (v1.0.0)
-arquivos: 4
+canal   : Hello World Roku  (v1.0.1)
+arquivos: 10
   + components/MainScene.brs
   + components/MainScene.xml
+  + images/channel-poster_fhd.png
+  + images/channel-poster_hd.png
+  + images/channel-poster_sd.png
+  + images/splash-screen_fhd.jpg
+  + images/splash-screen_hd.jpg
+  + images/splash-screen_sd.jpg
   + manifest
   + source/main.brs
-  ! manifest: 'ui_resolutions' e obsoleto desde o Roku OS 8 (o framework ja escala)
   - img/ (nao referenciado, fora do pacote)
 
-  ok dist/hello-world-roku-1.0.0.zip  (1.1 KiB)
-     sha256 2ae1cbd02f712971...
+  ok dist/hello-world-roku-1.0.1.zip  (136.8 KiB) sha256 5b6fda60211b5405...
 ```
+
+## Padrão do pacote (comparado ao sample oficial)
+
+O sample oficial `rokudev/hello-world` organiza o repo assim:
+
+```
+source/                 <- a RAIZ do app (é o que vira a raiz do zip)
+  manifest
+  components/helloworld.xml
+  images/channel-poster_*.png, splash-screen_*.jpg
+  source/Main.brs
+makefile/               <- fora do pacote
+dist/apps/hello-world.zip
+```
+
+O nosso é equivalente no que importa — **a raiz do zip é o app**:
+
+| Entra no zip | Fica fora |
+| --- | --- |
+| `manifest`, `source/`, `components/`, `images/` | `tools/`, `Makefile`, `README.md`, `.github/`, `img/` |
+
+Diferenças conscientes:
+
+| Item | Sample oficial | Aqui | Motivo |
+| --- | --- | --- | --- |
+| layout | `source/` é a raiz do app | repo root é a raiz do app | o zip resultante é o mesmo; sem `source/source/` |
+| build | `makefile/app.mk` | `tools/roku.py` | mesmo artefato, com validação e sha256 |
+| instalar | `make install` (curl `/plugin_install`) | `make deploy` (mesmo endpoint + Digest) | idêntico ao oficial |
+| versão | `manifest` **e** `VERSION` no makefile | só `manifest` | uma fonte da verdade |
+| ícones/splash | `mm_icon_focus_*`, `splash_screen_*` | idem | padrão exigido pela loja |
+| componente | script inline no XML (CDATA) | `.brs` separado | mais fácil de ler e depurar |
+| zip | inclui entradas de diretório, PNG `stored` | só arquivos, PNG/JPG `stored` | diretório não é exigido |
+| `ui_resolutions` | não usa | removido | obsoleto desde o OS 8 |
+
+Imagens: `images/` é gerado por `python3 tools/make_assets.py` (placeholders nos
+tamanhos oficiais). Substitua os arquivos por arte real mantendo os nomes.
 
 ## README dentro do pacote?
 
@@ -307,8 +352,10 @@ o projeto sem tocar na TV.
 
 ## Notas
 
-- `ui_resolutions=fhd` é obsoleto desde o Roku OS 8 — o framework já escala para
-  1080p. O build apenas avisa; remover a linha é seguro.
+- `ui_resolutions` foi removido do `manifest`: é obsoleto desde o Roku OS 8 e o
+  sample oficial da Roku não usa (o framework já escala para 1080p).
+- O manifest declara `mm_icon_focus_*` (ícone na grade inicial) e
+  `splash_screen_*` (tela de abertura); por isso o build inclui `images/`.
 - Console de debug usa a porta **8085** (telnet); ECP usa **8060**.
 - Canal de desenvolvimento aparece no app como **"Hello World Roku"**, id `dev`.
 - Alternativas do ecossistema: extensão *BrightScript Language* (VS Code, build +

@@ -1,5 +1,24 @@
+#
+#  Hello World Roku - Roku Channel Manifest
+#  Spec: https://developer.roku.com/docs/developer-program/manifest.md
+#
+
+## Canal
 title=Hello World Roku
 major_version=1
 minor_version=0
 build_version=1
-ui_resolutions=fhd
+
+## Arte do canal (icone na grade inicial)
+###  FHD 540x405 | HD 290x218 | SD 214x144
+mm_icon_focus_fhd=pkg:/images/channel-poster_fhd.png
+mm_icon_focus_hd=pkg:/images/channel-poster_hd.png
+mm_icon_focus_sd=pkg:/images/channel-poster_sd.png
+
+## Splash screen (tela de abertura)
+###  FHD 1920x1080 | HD 1280x720 | SD 720x480
+splash_screen_fhd=pkg:/images/splash-screen_fhd.jpg
+splash_screen_hd=pkg:/images/splash-screen_hd.jpg
+splash_screen_sd=pkg:/images/splash-screen_sd.jpg
+splash_color=#101010
+splash_min_time=1
