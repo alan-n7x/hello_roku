@@ -5,14 +5,18 @@ com empacotamento e deploy automatizados via um CLI em Python (só biblioteca
 padrão, sem dependências).
 
 ```
-manifest
-source/main.brs              # sub Main() -> cria roSGScreen e o MainScene
-components/MainScene.xml     # Scene com Label centralizado
-components/MainScene.brs     # init() + setFocus
-img/                         # imagens de referência (não usadas no canal)
-tools/roku.py                # validate / package / devices / deploy / launch / logs
-Makefile
-dist/                        # artefatos gerados (fora do git)
+.
+├── manifest                        # título + versão (fonte da verdade)
+├── source/main.brs                 # sub Main() -> cria roSGScreen e o MainScene
+├── components/
+│   ├── MainScene.xml               # Scene com Label centralizado
+│   └── MainScene.brs               # init() + setFocus
+├── img/                            # imagens de referência (não usadas no canal)
+├── tools/roku.py                   # CLI: validate, package, verify, bump, deploy, watch, ...
+├── .github/workflows/build.yml     # CI: valida, empacota, testa e publica a release
+├── Makefile                        # atalhos (`make help` lista tudo)
+├── README.md
+└── dist/                           # artefatos gerados (fora do git)
 ```
 
 ## Requisitos
@@ -30,6 +34,7 @@ dist/                        # artefatos gerados (fora do git)
 ## Comandos
 
 ```bash
+make help                             # lista os atalhos disponíveis
 make devices                          # descobre a TV (SSDP, com fallback de varredura ECP)
 make validate                         # checa manifest, entrypoint e referências pkg:/
 make package                          # gera dist/hello-world-roku-1.0.0.zip + build.json
@@ -51,6 +56,26 @@ python3 tools/roku.py package
 python3 tools/roku.py deploy --ip 192.168.2.103 --logs 20
 ROKU_IP=192.168.2.103 ROKU_DEV_PASSWORD='...' python3 tools/roku.py deploy
 ```
+
+## Referência de comandos
+
+Tudo o que o `make` faz também existe direto no CLI. Use `--help` para detalhes:
+`python3 tools/roku.py <comando> --help`.
+
+| Comando | O que faz | Opções |
+| --- | --- | --- |
+| `validate` | checa `manifest`, `sub Main()` e referências `pkg:/` | `--include`, `--quiet` |
+| `package` | gera `dist/<slug>-<versao>.zip` + `dist/build.json` | `--include`, `--quiet` |
+| `verify` | abre o zip e confere estrutura, refs e sha256 | `--file` |
+| `bump` | sobe versão, builda, testa, commita, taga e pusha | `build`/`minor`/`major`, `--dry-run`, `--no-push` |
+| `devices` | descobre Rokus na rede (SSDP + fallback ECP) | — |
+| `deploy` | build + sideload + launch | `--ip`, `--file`, `--no-build`, `--password`, `--no-launch`, `--logs [seg]`, `--quiet` |
+| `watch` | redeploy automático ao salvar | `--ip`, `--password`, `--interval`, `--debounce`, `--no-logs` |
+| `launch` | abre o canal de dev na TV | `--ip` |
+| `logs` | console de debug (telnet 8085) | `--ip`, `--seconds` |
+
+Variáveis de ambiente: `ROKU_IP` (IP da TV) e `ROKU_DEV_PASSWORD` (senha do modo
+desenvolvedor) — evita repetir `--ip`/`--password`.
 
 ## Ciclo completo de release
 
@@ -164,6 +189,32 @@ git tag v1.0.1 && git push origin v1.0.1
 Ver daqui: `gh run list` e `gh run watch`. O artifact é o insumo do sideload
 manual — baixe, arraste no portal da TV e pronto.
 
+## Releases e download
+
+**Sim**: cada tag `v*` gera uma GitHub Release **com o zip anexado para download**
+— em https://github.com/alan-n7x/hello_roku/releases.
+
+O que vem em cada release:
+
+| Asset | Para que serve |
+| --- | --- |
+| `hello-world-roku-<versao>.zip` | pacote do canal, pronto para sideload |
+| `build.json` | título, versão, sha256, tamanho e lista de arquivos |
+
+Só existe release **quando você cria uma tag**. `git push` comum não publica nada
+(além do artifact temporário da CI, que expira em 30 dias).
+
+```bash
+gh release list                              # o que já foi publicado
+gh release download v1.0.1 -D ~/Downloads    # baixa o zip de uma versão
+# ou pelo navegador: Releases -> v1.0.1 -> Assets
+```
+
+**Importante:** isso é um **pacote de desenvolvimento**, não um app de loja.
+Quem for instalar precisa de uma TV em **modo desenvolvedor** e do portal
+`http://<ip-da-tv>/` para arrastar o zip. Ele não aparece na Roku Channel Store
+e não é assinado — assinatura só é exigida para publicar na loja.
+
 ## O que o build faz
 
 1. **Lê o `manifest`** e deriva nome e versão do artefato (`title` +
@@ -222,6 +273,37 @@ anexado a uma **GitHub Release** — não commitado.
 - Canal de **dev**: zip sem assinatura é aceito (é o que este projeto usa).
 - Publicação na **loja**: exige pacote **assinado** por canal; a assinatura é
   gerada fora do repo, com a chave privada guardada em segredo de CI.
+
+## Solução de problemas
+
+| Sintoma | Causa / correção |
+| --- | --- |
+| `HTTP 401` | senha errada (o usuário é sempre `rokudev`) |
+| `404 em /plugin_install` | *Enable installer* desligado nas configurações de dev |
+| `Install Failure: invalid package` | `manifest` não está na raiz do zip (zipou a pasta) |
+| `Identical to previous version` | o zip é igual ao que já está na TV — não é erro |
+| `:8085 indisponível` | console de debug desligado, ou canal não está rodando |
+| `bump: alteracoes nao commitadas` | commite (ou `git stash`) antes de lançar versão |
+| `a tag vX ja existe` | essa versão já foi publicada; suba outro número |
+| `deploy` falha mas o `watch` continua | comportamento esperado: o watcher não morre por erro |
+
+`make check` é o primeiro comando a rodar quando algo parece estranho: ele valida
+o projeto sem tocar na TV.
+
+## Glossário rápido
+
+| Termo | Significado |
+| --- | --- |
+| **manifest** | arquivo de metadados do canal (título, versão, resolução) |
+| **pkg:** | caminho virtual dos arquivos dentro do pacote (`pkg:/components/...`) |
+| **SceneGraph** | modelo de UI do Roku (components `.xml` + scripts `.brs`) |
+| **sideload** | instalar um zip de dev na TV pelo portal — não é publicar na loja |
+| **ECP (8060)** | API HTTP para `launch`, `query/apps`, `active-app` |
+| **debug console (8085)** | telnet onde aparecem os `print()` do BrightScript |
+| **sha256** | impressão digital do pacote; muda se o conteúdo mudar |
+| **build reproduzível** | mesma entrada → mesmo zip byte a byte (timestamps fixos) |
+| **artifact** | arquivo temporário que a CI guarda (30 dias) |
+| **release** | página versionada do GitHub com os assets para download |
 
 ## Notas
 
