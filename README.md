@@ -18,6 +18,7 @@ padrão, sem dependências).
 ├── .github/workflows/build.yml     # CI: valida, empacota, testa e publica a release
 ├── Makefile                        # atalhos (`make help` lista tudo)
 ├── README.md
+├── LICENSE                         # MIT
 └── dist/                           # artefatos gerados (fora do git)
 ```
 
@@ -368,3 +369,9 @@ o projeto sem tocar na TV.
       e GitHub Release.
 - [ ] Testes: `bsc`/`rooibos` para lógica em BrightScript.
 - [x] Versão automática (`make bump PART=minor`) a partir do `manifest`.
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE). Você pode usar, copiar, modificar e distribuir,
+mantendo o aviso de copyright. As imagens em `images/` são placeholders gerados
+por `tools/make_assets.py` e seguem a mesma licença.
