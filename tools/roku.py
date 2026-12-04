@@ -451,7 +451,7 @@ def discover(timeout: float = 3.0, quiet: bool = False) -> list[dict[str, str]]:
     return devices
 
 
-def install(ip: str, package: Path, password: str) -> str:
+def _install_body(package: Path) -> tuple[bytes, str]:
     boundary = "----roku" + uuid.uuid4().hex
     parts: list[bytes] = []
 
@@ -471,29 +471,53 @@ def install(ip: str, package: Path, password: str) -> str:
         + b"\r\n"
     )
     parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), boundary
 
-    body = b"".join(parts)
-    status, response = http(
-        f"http://{ip}/install",
-        data=body,
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-        password=password,
-        timeout=90,
+
+# /plugin_install e o endpoint do portal de dev; /install fica como fallback
+# para firmwares antigos.
+INSTALL_PATHS = ("/plugin_install", "/install")
+
+
+def install(ip: str, package: Path, password: str) -> str:
+    body, boundary = _install_body(package)
+    headers = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+    not_found: list[str] = []
+
+    for path in INSTALL_PATHS:
+        status, response = http(
+            f"http://{ip}{path}",
+            data=body,
+            headers=headers,
+            password=password,
+            timeout=90,
+        )
+        html = response.decode("utf-8", "replace")
+
+        if status == 404:
+            not_found.append(path)
+            continue
+        if status == 401:
+            raise RokuError(
+                "senha do modo desenvolvedor recusada (HTTP 401); o usuario e sempre 'rokudev'"
+            )
+        if status != 200:
+            raise RokuError(f"portal de dev respondeu HTTP {status} em {path}")
+
+        if "Install Success" in html:
+            return "Install Success"
+        if "Identical" in html:
+            return "Identical to previous version"
+
+        messages = re.findall(r"<font color=\"red\">([^<]+)</font>", html)
+        detail = messages[0].strip() if messages else html.strip()[:300]
+        raise RokuError(f"instalacao falhou: {detail or 'resposta inesperada do portal'}")
+
+    raise RokuError(
+        "nenhum endpoint de instalacao respondeu (404 em "
+        + ", ".join(not_found)
+        + "). Confira 'Enable installer' nas configuracoes de desenvolvedor da TV."
     )
-    html = response.decode("utf-8", "replace")
-
-    if status == 401:
-        raise RokuError("senha do modo desenvolvedor recusada (HTTP 401)")
-    if status != 200:
-        raise RokuError(f"portal de dev respondeu HTTP {status} (modo desenvolvedor ativo?)")
-
-    messages = re.findall(r"<font color=\"red\">([^<]+)</font>", html)
-    if "Install Success" in html or "Install Success." in html:
-        return "Install Success"
-    if "Identical to previous version" in html:
-        return "Identical to previous version"
-    detail = messages[0].strip() if messages else html.strip()[:300]
-    raise RokuError(f"instalacao falhou: {detail}")
 
 
 def launch(ip: str, app_id: str = DEV_APP_ID) -> None:
