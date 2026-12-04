@@ -21,6 +21,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -196,7 +197,7 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def build(extra: tuple[str, ...] = (), verbose: bool = True) -> tuple[Path, dict]:
+def build(extra: tuple[str, ...] = (), verbose: bool = True, summary: bool = True) -> tuple[Path, dict]:
     manifest = read_manifest()
     if not (ROOT / "source").is_dir() or not (ROOT / "components").is_dir():
         raise RokuError("rode o comando a partir de um projeto Roku com source/ e components/")
@@ -244,7 +245,8 @@ def build(extra: tuple[str, ...] = (), verbose: bool = True) -> tuple[Path, dict
     }
     (DIST / "build.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
 
-    print(f"\n  ok {out.relative_to(ROOT)}  ({meta['bytes'] / 1024:.1f} KiB) sha256 {meta['sha256'][:16]}...")
+    if summary:
+        print(f"\n  ok {out.relative_to(ROOT)}  ({meta['bytes'] / 1024:.1f} KiB) sha256 {meta['sha256'][:16]}...")
     return out, meta
 
 
@@ -699,6 +701,97 @@ def cmd_bump(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# watch: redeploy automatico ao salvar
+# --------------------------------------------------------------------------- #
+def _snapshot() -> dict[str, int]:
+    return {str(path): path.stat().st_mtime_ns for path in package_files()}
+
+
+def _deploy_once(ip: str, password: str) -> bool:
+    try:
+        package, _ = build(verbose=False, summary=False)
+        errors, _ = verify_package(package)
+        if errors:
+            raise RokuError("pacote invalido: " + "; ".join(errors))
+        result = install(ip, package, password)
+        print(f"  ok {time.strftime('%H:%M:%S')} {package.name} -> {result}")
+        launch(ip)
+        return True
+    except RokuError as exc:
+        print(f"  x {time.strftime('%H:%M:%S')} {exc}")
+        return False
+
+
+def _start_log_stream(ip: str, stop: threading.Event) -> None:
+    try:
+        sock = socket.create_connection((ip, DEBUG_PORT), timeout=3)
+    except OSError:
+        print(f"  ! console {ip}:{DEBUG_PORT} indisponivel (sem logs)")
+        return
+    sock.settimeout(1.0)
+
+    def worker() -> None:
+        with sock:
+            while not stop.is_set():
+                try:
+                    chunk = sock.recv(4096)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                sys.stdout.write(chunk.decode("utf-8", "replace"))
+                sys.stdout.flush()
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
+def cmd_watch(args: argparse.Namespace) -> int:
+    ip = resolve_ip(args.ip)
+    password = args.password or os.environ.get("ROKU_DEV_PASSWORD")
+    if not password:
+        if not sys.stdin.isatty():
+            raise RokuError("defina ROKU_DEV_PASSWORD ou use --password")
+        password = getpass(f"senha do modo desenvolvedor ({ip}): ")
+
+    stop = threading.Event()
+    if not args.no_logs:
+        _start_log_stream(ip, stop)
+
+    print(f"watch: enviando para {ip} (Ctrl+C para parar)")
+    _deploy_once(ip, password)
+
+    try:
+        last = _snapshot()
+    except RokuError:
+        last = {}
+    print(f"vigiando source/, components/ e manifest (a cada {args.interval:g}s)")
+
+    try:
+        while True:
+            time.sleep(args.interval)
+            try:
+                current = _snapshot()
+            except RokuError as exc:
+                print(f"  ! {exc}")
+                continue
+            if current == last:
+                continue
+            time.sleep(args.debounce)
+            try:
+                last = _snapshot()
+            except RokuError:
+                last = current
+            print("  ~ alteracao detectada")
+            _deploy_once(ip, password)
+    except KeyboardInterrupt:
+        stop.set()
+        print("\nwatch: parado")
+        return 0
+
+
+# --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
 def cmd_validate(args: argparse.Namespace) -> int:
@@ -797,6 +890,11 @@ def cmd_logs(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:  # saida em tempo real tambem quando nao ha terminal (CI, pipes)
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
+
     parser = argparse.ArgumentParser(
         prog="roku.py",
         description="Build, validacao e deploy de canais Roku sem dependencias externas.",
@@ -848,6 +946,16 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--logs", type=float, nargs="?", const=15.0, metavar="SEGUNDOS",
                    help="abre o console de debug depois do launch")
     p.set_defaults(func=cmd_deploy)
+
+    p = sub.add_parser("watch", help="redeploy automatico ao salvar (Ctrl+C para parar)")
+    common(p)
+    p.add_argument("--password", help="senha do modo desenvolvedor (ou ROKU_DEV_PASSWORD)")
+    p.add_argument("--interval", type=float, default=1.0, metavar="SEG",
+                   help="intervalo de checagem (padrao: 1s)")
+    p.add_argument("--debounce", type=float, default=0.4, metavar="SEG",
+                   help="espera apos detectar mudanca (padrao: 0.4s)")
+    p.add_argument("--no-logs", action="store_true", help="nao abre o console 8085")
+    p.set_defaults(func=cmd_watch)
 
     p = sub.add_parser("launch", help="abre o canal de dev na TV")
     p.add_argument("--ip", help="IP da TV (ou ROKU_IP)")

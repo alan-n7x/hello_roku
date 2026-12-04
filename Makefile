@@ -4,7 +4,7 @@ IP ?= $(ROKU_IP)
 ARGS ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help validate package verify check bump devices deploy launch logs clean
+.PHONY: help validate package verify check bump devices deploy watch launch logs clean
 
 help: ## lista os comandos
 	@$(ROKU) --help
@@ -29,6 +29,9 @@ devices: ## descobre Rokus na rede
 
 deploy: ## build + sideload + launch  (make deploy IP=192.168.2.103 ARGS="--logs 20")
 	@$(ROKU) deploy $(if $(IP),--ip $(IP)) $(ARGS)
+
+watch: ## redeploy automatico ao salvar (Ctrl+C para parar)
+	@$(ROKU) watch $(if $(IP),--ip $(IP)) $(ARGS)
 
 launch: ## abre o canal de dev na TV
 	@$(ROKU) launch $(if $(IP),--ip $(IP))

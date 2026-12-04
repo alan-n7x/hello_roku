@@ -39,6 +39,7 @@ make bump PART=build                  # 1.0.0 -> 1.0.1: versao + commit + tag + 
 make bump PART=minor ARGS="--dry-run" # mostra o plano sem alterar nada
 make deploy IP=192.168.2.103          # build + install + launch
 make deploy IP=192.168.2.103 ARGS="--logs 20"
+make watch IP=192.168.2.103           # redeploy ao salvar (Ctrl+C para parar)
 make logs IP=192.168.2.103            # console de debug (telnet 8085)
 make clean
 ```
@@ -85,6 +86,33 @@ tag    : v1.1.0
 
 Regra prática: `build` para correção, `minor` para funcionalidade nova, `major`
 quando quebra compatibilidade.
+
+## Deploy ao salvar (`watch`)
+
+Roku **nao tem live server**: SceneGraph so roda no aparelho, nao existe preview
+no navegador nem emulador oficial. O mais proximo de um "hot reload" e este
+laco: salva o arquivo → o CLI empacota, instala e reabre o canal na TV.
+
+```bash
+ROKU_DEV_PASSWORD='...' make watch IP=192.168.2.103
+```
+
+```
+watch: enviando para 192.168.2.103 (Ctrl+C para parar)
+  ok 22:10:01 hello-world-roku-1.0.0.zip -> Install Success
+vigiando source/, components/ e manifest (a cada 1s)
+  ~ alteracao detectada
+  ok 22:10:07 hello-world-roku-1.0.0.zip -> Install Success
+```
+
+- vigia so o que entra no pacote (`source/`, `components/`, `manifest`);
+- espera o editor terminar de salvar (`--debounce`, padrao 0.4s);
+- abre o console 8085 junto (desligue com `--no-logs`);
+- se a TV estiver offline ou a senha errada, **avisa e continua** vigiando.
+
+Custo real: cada salvamento = um install (~2–4 s) e a TV reabre o canal (splash
+aparece). Nao e instantaneo como web; para logica pura, prefira `make check`
+antes de cada envio.
 
 ## Fazendo na mão (sem automação)
 
